@@ -1,36 +1,28 @@
 import React from "react";
-import { socket } from "../../lib/socketClient";
+import type { BuzzedPlayer, PublicPlayer } from "../../../shared/types";
+import { ADMIN_COLOR_CLASSES, COLOR_NAMES } from "../../lib/colors";
 
 interface BuzzerManagerProps {
-  buzzedPlayer: string | null;
+  players: PublicPlayer[];
+  buzzed: BuzzedPlayer | null;
   activeColor: number;
   setActiveColor: (c: number) => void;
   forceMode: boolean;
   setForceMode: (m: boolean) => void;
+  send: (event: string, payload?: object) => void;
 }
 
-const COLOR_NAMES = ["空", "赤", "緑", "白", "青"];
-const COLOR_CLASSES = [
-  "bg-slate-700 text-slate-500", // 0
-  "bg-red-500 text-white",       // 1
-  "bg-green-500 text-white",     // 2
-  "bg-white text-black border",  // 3
-  "bg-blue-500 text-white"       // 4
-];
-
-export function BuzzerManager({ buzzedPlayer, activeColor, setActiveColor, forceMode, setForceMode }: BuzzerManagerProps) {
-  const handleResetBuzzer = () => {
-    socket.emit("resetBuzzer");
-  };
+export function BuzzerManager({ players, buzzed, activeColor, setActiveColor, forceMode, setForceMode, send }: BuzzerManagerProps) {
+  const everyoneLockedOut = players.length > 0 && players.every((p) => p.lockedOut);
 
   const handleResetPlayers = () => {
     if (confirm("全てのプレイヤーを退出させ、早押し状態をリセットしますか？")) {
-      socket.emit("resetPlayers");
+      send("resetPlayers");
     }
   };
 
   return (
-    <div className="bg-white p-6 rounded-xl shadow-md border border-slate-200">
+    <div className="bg-white p-6 rounded-xl shadow-md border border-stone-200">
       <div className="flex justify-between items-center mb-4">
         <h2 className="text-xl font-bold">早押し・プレイヤー状態</h2>
         <button 
@@ -40,33 +32,54 @@ export function BuzzerManager({ buzzedPlayer, activeColor, setActiveColor, force
           プレイヤーをリセット
         </button>
       </div>
-      {buzzedPlayer ? (
+
+      <ul className="mb-4 flex flex-wrap gap-2 text-sm">
+        {players.map((p) => (
+          <li key={p.id} className={`px-3 py-1 rounded font-bold ${ADMIN_COLOR_CLASSES[p.color]} ${p.connected ? "" : "opacity-50"}`}>
+            {p.name}
+            {!p.connected && "（切断中）"}
+            {p.lockedOut && "（お休み）"}
+          </li>
+        ))}
+        {players.length === 0 && <li className="text-stone-500">参加者はまだいません</li>}
+      </ul>
+
+      {buzzed ? (
         <div className="mb-6">
-          <p className="text-2xl font-bold text-red-600 mb-2">解答者: {buzzedPlayer}</p>
+          <p className="text-2xl font-bold text-red-600 mb-2">解答者: {buzzed.name}{buzzed.correct && "（正解）"}</p>
           <div className="flex gap-2 mb-2">
             <button 
-              onClick={() => socket.emit("correctAnswer")}
-              className="px-6 py-3 bg-red-500 text-white font-bold rounded hover:bg-red-600 flex-1"
+              onClick={() => send("correctAnswer")}
+              disabled={buzzed.correct}
+              className="disabled:opacity-40 px-6 py-3 bg-red-500 text-white font-bold rounded hover:bg-red-600 flex-1"
             >
               正解 (〇)
             </button>
             <button 
-              onClick={() => socket.emit("wrongAnswer")}
+              onClick={() => send("wrongAnswer")}
               className="px-6 py-3 bg-blue-600 text-white font-bold rounded hover:bg-blue-700 flex-1"
             >
               不正解 (×)
             </button>
           </div>
           <button 
-            onClick={handleResetBuzzer}
-            className="px-6 py-3 bg-slate-600 text-white font-bold rounded hover:bg-slate-700 w-full"
+            onClick={() => send("resetBuzzer")}
+            className="px-6 py-3 bg-stone-600 text-white font-bold rounded hover:bg-stone-700 w-full"
           >
             解答終了（待機状態に戻す）
           </button>
         </div>
       ) : (
-        <p className="text-slate-500 mb-6">誰も押していません（待機中）</p>
+        <p className="text-stone-500 mb-6">
+          {everyoneLockedOut ? "全員が不正解です。次の問題へ進んでください" : "誰も押していません（待機中）"}
+        </p>
       )}
+      <button
+        onClick={() => send("nextQuestion")}
+        className="px-6 py-3 bg-crimson text-white font-bold rounded hover:bg-team-red w-full"
+      >
+        次の問題へ（全員のロック解除）
+      </button>
 
       <hr className="my-6" />
 
@@ -76,21 +89,21 @@ export function BuzzerManager({ buzzedPlayer, activeColor, setActiveColor, force
           <button
             key={c}
             onClick={() => setActiveColor(c)}
-            className={`w-16 h-16 rounded font-bold transition-all ${COLOR_CLASSES[c]} ${activeColor === c ? "ring-4 ring-orange-400 scale-110" : "opacity-70"}`}
+            className={`w-16 h-16 rounded font-bold transition-all ${ADMIN_COLOR_CLASSES[c]} ${activeColor === c ? "ring-4 ring-orange-400 scale-110" : "opacity-70"}`}
           >
             {COLOR_NAMES[c]}
           </button>
         ))}
       </div>
 
-      <label className="flex items-center gap-2 cursor-pointer mt-4 p-4 bg-slate-100 rounded">
+      <label className="flex items-center gap-2 cursor-pointer mt-4 p-4 bg-stone-100 rounded">
         <input 
           type="checkbox" 
           checked={forceMode} 
           onChange={(e) => setForceMode(e.target.checked)} 
           className="w-5 h-5"
         />
-        <span className="font-bold text-slate-700">強制上書きモード (挟む判定を無視)</span>
+        <span className="font-bold text-stone-700">強制上書きモード (挟む判定を無視)</span>
       </label>
     </div>
   );

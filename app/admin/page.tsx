@@ -1,116 +1,90 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { socket } from "../lib/socketClient";
-import { getFlippablePanels } from "../lib/gameLogic";
-
-const COLOR_NAMES = ["空", "赤", "緑", "白", "青"];
-const COLOR_CLASSES = [
-  "bg-slate-700 text-slate-500", // 0
-  "bg-red-500 text-white",       // 1
-  "bg-green-500 text-white",     // 2
-  "bg-white text-black border",  // 3
-  "bg-blue-500 text-white"       // 4
-];
-
-import { BuzzerManager } from "../components/admin/BuzzerManager";
+import { useRef, useState } from "react";
+import { createBoard } from "../../shared/rules.mjs";
+import type { ActionResult } from "../../shared/types";
 import { AdminPanelBoard } from "../components/admin/AdminPanelBoard";
+import { BuzzerManager } from "../components/admin/BuzzerManager";
 import { QuestionManager } from "../components/admin/QuestionManager";
+import { socket } from "../lib/socketClient";
+import { useGameState } from "../lib/useGameState";
 
 export default function AdminPage() {
-  const [board, setBoard] = useState<number[]>(Array(25).fill(0));
-  const [buzzedPlayer, setBuzzedPlayer] = useState<string | null>(null);
-  const [questionText, setQuestionText] = useState<string>("");
-  const [answerText, setAnswerText] = useState<string>("");
-  const [showAnswer, setShowAnswer] = useState<boolean>(false);
-  
   // 現在操作中の色
   const [activeColor, setActiveColor] = useState<number>(1);
   // 強制上書きモード（オセロロジックを無視してそのマスだけ変える）
   const [forceMode, setForceMode] = useState<boolean>(false);
-  // アニメーション実行中フラグ
-  const [isAnimating, setIsAnimating] = useState<boolean>(false);
+  const [notice, setNotice] = useState("");
+  const lastBuzzSeq = useRef(0);
 
-  useEffect(() => {
-    socket.connect();
-    socket.on("gameState", (state: any) => {
-      setBoard(state.board);
-      setBuzzedPlayer(state.buzzedPlayer);
-      setQuestionText(state.questionText || "");
-      setAnswerText(state.answerText || "");
-      setShowAnswer(state.showAnswer || false);
-    });
-    return () => {
-      socket.off("gameState");
-      socket.disconnect();
-    };
-  }, []);
-
-  const handlePanelClick = (index: number) => {
-    if (isAnimating) return;
-
-    let newBoard = [...board];
-
-    if (forceMode) {
-      // 強制上書きモード
-      newBoard[index] = activeColor;
-      socket.emit("updateBoard", newBoard);
-    } else {
-      // 通常モード（オセロロジック）
-      if (board[index] !== 0) {
-        alert("既にパネルが置かれています");
-        return;
+  const { state, connected } = useGameState({
+    role: "admin",
+    onState: ({ buzzed }) => {
+      // 早押しが成立したら、操作する色を解答者に合わせる
+      if (buzzed && buzzed.seq !== lastBuzzSeq.current) {
+        lastBuzzSeq.current = buzzed.seq;
+        setActiveColor(buzzed.color);
       }
-      const flippable = getFlippablePanels(board, index, activeColor);
-      
-      // クリックしたマスを塗る
-      newBoard[index] = activeColor;
-      socket.emit("updateBoard", [...newBoard]);
+    },
+  });
 
-      if (flippable.length > 0) {
-        setIsAnimating(true);
-        let i = 0;
-        const interval = setInterval(() => {
-          if (i < flippable.length) {
-            newBoard[flippable[i]] = activeColor;
-            socket.emit("updateBoard", [...newBoard]);
-            i++;
-          } else {
-            clearInterval(interval);
-            setIsAnimating(false);
-          }
-        }, 600); // 0.6秒ごとに1枚ずつひっくり返す
-      }
+  const send = (event: string, payload: object = {}) => {
+    // 切断中の操作が、再接続後にまとめて届かないようにする
+    if (!socket.connected) {
+      setNotice("サーバーに接続していないため、操作できません。");
+      return;
     }
+    socket.emit(event, payload, (result: ActionResult) => {
+      setNotice(result.success ? "" : result.message);
+    });
   };
 
   return (
-    <div className="min-h-screen bg-slate-100 p-8">
-      <h1 className="text-3xl font-bold text-slate-800 mb-8">司会者コントロールパネル</h1>
+    <div className="min-h-screen bg-stone-200 text-stone-900 p-8">
+      <h1 className="-mx-8 -mt-8 mb-8 px-8 py-4 bg-crimson border-b-4 border-gold text-2xl font-bold text-white">司会者コントロールパネル</h1>
+
+      {(!connected || notice) && (
+        <p role="alert" className="sticky top-2 z-10 mb-4 p-3 rounded bg-amber-100 border border-amber-400 font-bold text-amber-900">
+          {connected ? notice : "サーバーに接続しています..."}
+        </p>
+      )}
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
         <div className="flex flex-col">
           <BuzzerManager
-            buzzedPlayer={buzzedPlayer}
+            players={state?.players ?? []}
+            buzzed={state?.buzzed ?? null}
             activeColor={activeColor}
             setActiveColor={setActiveColor}
             forceMode={forceMode}
             setForceMode={setForceMode}
+            send={send}
           />
           <QuestionManager
-            currentQuestionText={questionText}
-            currentAnswerText={answerText}
-            currentShowAnswer={showAnswer}
+            currentQuestionText={state?.questionText ?? ""}
+            currentAnswerText={state?.answerText ?? ""}
+            currentShowAnswer={state?.showAnswer ?? false}
+            currentFormat={state?.format ?? "text"}
+            media={state?.media ?? null}
+            boards={state?.boards ?? []}
+            assets={state?.assets ?? []}
+            send={send}
           />
         </div>
         
         <AdminPanelBoard 
-          board={board}
+          board={state?.board ?? createBoard()}
+          attackPhase={state?.attackPhase ?? "off"}
+          attackUsed={state?.attackUsed ?? false}
+          erasedPanels={state?.erasedPanels ?? []}
+          lastPlaced={state?.lastPlaced ?? null}
+          flipping={state?.flipping ?? false}
+          canUndo={state?.canUndo ?? false}
           activeColor={activeColor}
-          handlePanelClick={handlePanelClick}
+          forceMode={forceMode}
+          send={send}
         />
       </div>
     </div>
   );
 }
-
