@@ -1,108 +1,123 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { socket } from "./lib/socketClient";
-
-const COLORS = [
-  "bg-slate-800 text-slate-400 font-bold", // 0: 空（暗いグレー）
-  "bg-red-500 text-white font-bold",       // 1: 赤
-  "bg-green-500 text-white font-bold",     // 2: 緑
-  "bg-white text-black font-bold border-4 border-slate-300", // 3: 白
-  "bg-blue-500 text-white font-bold",      // 4: 青
-];
-
-import { Header } from "./components/Header";
+import { useEffect, useRef, useState } from "react";
+import { createBoard } from "../shared/rules.mjs";
 import { Board } from "./components/Board";
-import { ScoreBoard } from "./components/ScoreBoard";
+import { EffectOverlay, type BoardEffect } from "./components/EffectOverlay";
+import { Header } from "./components/Header";
+import { MediaPanel } from "./components/MediaPanel";
 import { QuestionBox } from "./components/QuestionBox";
+import { Seats } from "./components/Seats";
+import { COLOR_SOUNDS } from "./lib/colors";
+import { socket } from "./lib/socketClient";
+import { useGameState } from "./lib/useGameState";
+import "./stage.css";
+
+const EFFECT_MS = 2500;
 
 export default function BoardPage() {
-  const [board, setBoard] = useState<number[]>(Array(25).fill(0));
-  const [buzzedPlayer, setBuzzedPlayer] = useState<string | null>(null);
-  const [buzzedColor, setBuzzedColor] = useState<number | null>(null);
-  const [questionText, setQuestionText] = useState<string>("");
-  const [answerText, setAnswerText] = useState<string>("");
-  const [showAnswer, setShowAnswer] = useState<boolean>(false);
+  const [effect, setEffect] = useState<BoardEffect | null>(null);
+  const effectTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  // 最後に見た早押しの番号。null は、まだ状態を受け取っていないことを表す
+  const lastBuzzSeq = useRef<number | null>(null);
 
-  useEffect(() => {
-    socket.connect();
+  const showEffect = (next: BoardEffect) => {
+    clearTimeout(effectTimer.current);
+    setEffect(next);
+    effectTimer.current = setTimeout(() => setEffect(null), EFFECT_MS);
+  };
+  useEffect(() => () => clearTimeout(effectTimer.current), []);
 
-    socket.on("gameState", (state: any) => {
-      setBoard(state.board);
-      setQuestionText(state.questionText || "");
-      setAnswerText(state.answerText || "");
-      setShowAnswer(state.showAnswer || false);
-      setBuzzedPlayer((prevBuzzedPlayer) => {
-        // 新たに早押しされた場合のみ音を鳴らす
-        if (state.buzzedPlayer && !prevBuzzedPlayer) {
-          const player = state.players.find((p: any) => p.name === state.buzzedPlayer);
-          if (player) {
-            const colorNames = ["", "red", "green", "white", "blue"];
-            const colorName = colorNames[player.color];
-            if (colorName) {
-              const audio = new Audio(`/audios/${colorName}.wav`);
-              audio.play().catch((e) => console.log("Audio play failed:", e));
-            }
-          }
-        }
-        return state.buzzedPlayer;
-      });
-      if (state.buzzedPlayer && state.players) {
-        const player = state.players.find((p: any) => p.name === state.buzzedPlayer);
-        setBuzzedColor(player ? player.color : null);
-      } else {
-        setBuzzedColor(null);
-      }
-    });
+  const clip = useRef<HTMLVideoElement>(null);
+  // このページで一度でも音を有効にしたか。再接続した時に、音の担当へ戻るために使う
+  const soundEnabled = useRef(false);
+  const [soundBoard, setSoundBoard] = useState<string | null>(null);
+  const [soundBlocked, setSoundBlocked] = useState(false);
 
-    socket.on("wrongAnswer", () => {
-      // フォルダには but.mp3 があるためそちらを鳴らします
-      const audio = new Audio(`/audios/but.mp3`);
-      audio.play().catch((e) => console.log("Audio play failed:", e));
-    });
-
-    return () => {
-      socket.off("gameState");
-      socket.off("wrongAnswer");
-      socket.disconnect();
-    };
-  }, []);
-
-
-  // 各色の枚数を計算
-  const counts = {
-    red: board.filter(c => c === 1).length,
-    green: board.filter(c => c === 2).length,
-    white: board.filter(c => c === 3).length,
-    blue: board.filter(c => c === 4).length,
+  // 音の担当が決まっていれば、その画面だけで鳴らす
+  const playSound = (file: string, owner = soundBoard) => {
+    if (owner && owner !== socket.id) return;
+    new Audio(`/audios/${file}`).play().catch((e) => console.log("Audio play failed:", e));
   };
 
+  const enableSound = () => {
+    soundEnabled.current = true;
+    setSoundBlocked(false);
+    socket.emit("registerBoard", { sound: true });
+    // ブラウザが再生を認めるよう、クリックの処理の中でも再生を試みる
+    const element = clip.current;
+    if (element && state?.media?.running) {
+      element.muted = false;
+      element.play().catch(() => setSoundBlocked(true));
+    }
+  };
+
+  const { state } = useGameState({
+    role: "board",
+    onConnect: () => {
+      if (soundEnabled.current) socket.emit("registerBoard", { sound: true });
+    },
+    onState: ({ buzzed, soundBoard: owner }) => {
+      setSoundBoard(owner);
+      // 新たに早押しされた場合のみ音を鳴らす（画面を開いた時点の解答者では鳴らさない）
+      if (buzzed && lastBuzzSeq.current !== null && buzzed.seq !== lastBuzzSeq.current) {
+        playSound(`${COLOR_SOUNDS[buzzed.color]}.wav`, owner);
+      }
+      lastBuzzSeq.current = buzzed?.seq ?? lastBuzzSeq.current ?? 0;
+    },
+    events: {
+      wrongAnswer: () => playSound("but.mp3"),
+      correctAnswer: ({ name, color }: { name: string; color: number }) =>
+        showEffect({ kind: "correct", name, color }),
+      attackChance: () => showEffect({ kind: "attackChance" }),
+    },
+  });
+
+  const board = state?.board ?? createBoard();
+
+  const buzzed = state?.buzzed ?? null;
+  const hasQuestion = Boolean(state?.questionText);
+  const media = state?.media ?? null;
+  const ownsSound = soundBoard !== null && soundBoard === socket.id;
+
   return (
-    <div className="w-full h-screen bg-black flex items-center justify-center overflow-hidden">
-      {/* 16:9 のスクリーンコンテナ */}
-      <div 
-        className="w-full aspect-video bg-slate-900 flex flex-col items-center justify-between p-6 sm:p-10 shadow-2xl relative"
-        style={{ maxHeight: "100vh", maxWidth: "177.77vh" }}
-      >
-        <Header buzzedPlayer={buzzedPlayer} buzzedColor={buzzedColor} />
-
-        {questionText && (
-          <div className="absolute top-1/2 left-1/2 transform -translate-x-1/2 -translate-y-1/2 z-50 w-full max-w-4xl px-4 pointer-events-none">
-            <div className="pointer-events-auto">
-              <QuestionBox
-                questionText={questionText}
-                answerText={answerText}
-                showAnswer={showAnswer}
+    <div className="studio w-full h-screen flex items-center justify-center overflow-hidden">
+      <div className="stage">
+        <Header
+          buzzed={buzzed}
+          attackPhase={state?.attackPhase ?? "off"}
+          format={state?.format ?? "text"}
+          soundButton={
+            ownsSound && !soundBlocked ? null
+            : soundBoard && !ownsSound ? "この画面で音を出す"
+            : "音を有効にする"
+          }
+          enableSound={enableSound}
+        />
+        <Board board={board} erasedPanels={state?.erasedPanels ?? []} aside={hasQuestion} />
+        {state && hasQuestion && (
+          <QuestionBox
+            questionText={state.questionText}
+            answerText={state.answerText}
+            showAnswer={state.showAnswer}
+          >
+            {media && (
+              <MediaPanel
+                key={media.seq}
+                format={state.format}
+                media={media}
+                muted={!ownsSound}
+                clipRef={clip}
+                onStatus={(status, duration) => {
+                  if (ownsSound) setSoundBlocked(status === "blocked");
+                  socket.emit("mediaStatus", { seq: media.seq, status, duration });
+                }}
               />
-            </div>
-          </div>
+            )}
+          </QuestionBox>
         )}
-
-        {/* メインコンテンツ（盤面とスコア） */}
-        <div className="flex flex-row gap-8 w-full flex-1 items-stretch justify-center pb-4">
-          <Board board={board} />
-          <ScoreBoard counts={counts} />
-        </div>
+        <Seats board={board} players={state?.players ?? []} buzzed={buzzed} />
+        {effect && <EffectOverlay effect={effect} />}
       </div>
     </div>
   );
