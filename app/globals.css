@@ -10,6 +10,17 @@
   --color-foreground: var(--foreground);
   --font-sans: var(--font-geist-sans);
   --font-mono: var(--font-geist-mono);
+  --font-number: var(--font-abril-fatface), Georgia, serif;
+}
+
+@theme {
+  --color-team-none: #2b2a30;
+  --color-team-red: #d0121b;
+  --color-team-green: #00823f;
+  --color-team-white: #f5f3ec;
+  --color-team-blue: #1440c4;
+  --color-gold: #e3b84e;
+  --color-crimson: #7d0d16;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -22,5 +33,84 @@
 body {
   background: var(--background);
   color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+  font-family: "Hiragino Sans", "Noto Sans JP", "Noto Sans CJK JP", "Yu Gothic", Meiryo, Arial, sans-serif;
+}
+
+:focus-visible {
+  outline: 3px solid #ffb300;
+  outline-offset: 3px;
+}
+
+/* チームの色。--team は地の色、--team-ink はその上の文字色 */
+.team-none { --team: var(--color-team-none); --team-ink: #d9d2c0; }
+.team-red { --team: var(--color-team-red); --team-ink: #fff; }
+.team-green { --team: var(--color-team-green); --team-ink: #fff; }
+.team-white { --team: var(--color-team-white); --team-ink: #1c1917; }
+.team-blue { --team: var(--color-team-blue); --team-ink: #fff; }
+
+/* 赤い幕と、斜めに交差する照明 */
+.studio {
+  background:
+    linear-gradient(62deg, transparent 13%, #ffb8dc2e 13.4%, #b9dcff40 14.6%, #ffb8dc2e 15.8%, transparent 16.2%),
+    linear-gradient(118deg, transparent 13%, #ffb8dc2e 13.4%, #b9dcff40 14.6%, #ffb8dc2e 15.8%, transparent 16.2%),
+    linear-gradient(-62deg, transparent 13%, #ffb8dc2e 13.4%, #b9dcff40 14.6%, #ffb8dc2e 15.8%, transparent 16.2%),
+    linear-gradient(-118deg, transparent 13%, #ffb8dc2e 13.4%, #b9dcff40 14.6%, #ffb8dc2e 15.8%, transparent 16.2%),
+    radial-gradient(ellipse at 50% 35%, #a5131f, #6a0a13 55%, #2f0409);
+}
+
+/* 角を落とした解答者席 */
+.desk {
+  background: linear-gradient(#ffffff40, transparent 30%, #00000040), var(--team);
+  color: var(--team-ink);
+}
+
+/* 席に埋め込まれた、枚数のモニター */
+.monitor {
+  background: radial-gradient(ellipse at 50% 30%, #26262b, #050506 75%);
+  color: #fff;
+  font-family: var(--font-number);
+  box-shadow: inset 0 0 0 2px #0008, inset 0 0 12px #000;
+}
+
+/* 参加者画面の早押しボタン */
+.buzzer {
+  --size: min(80vw, 50dvh);
+  flex-shrink: 0;
+  width: var(--size);
+  height: var(--size);
+  border-radius: 50%;
+  border: calc(var(--size) * 0.05) solid #d9d5cc;
+  background: radial-gradient(circle at 50% 28%, #ffffff66, transparent 55%), var(--team);
+  color: var(--team-ink);
+  font-size: calc(var(--size) * 0.2);
+  font-weight: 900;
+  line-height: 1.2;
+  cursor: pointer;
+  box-shadow: 0 calc(var(--size) * 0.06) 0 #77716a, 0 calc(var(--size) * 0.1) 30px #000a;
+  transition: transform 0.08s, box-shadow 0.08s;
+}
+.buzzer:active:enabled,
+.buzzer:disabled {
+  transform: translateY(calc(var(--size) * 0.045));
+  box-shadow: 0 calc(var(--size) * 0.015) 0 #77716a, 0 8px 16px #000a;
+}
+.buzzer:disabled { background: #3b3539; color: #b5adb0; border-color: #6f6a6b; cursor: default; }
+.buzzer.is-mine {
+  background: #ffd21f;
+  color: #4a0509;
+  border-color: #fff;
+  font-size: calc(var(--size) * 0.17);
+  box-shadow: 0 0 50px #ffd21faa;
+}
+@media (orientation: landscape) {
+  .buzzer { --size: min(50vw, 82dvh); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, ::before, ::after {
+    animation-duration: 0.01ms !important;
+    animation-delay: 0s !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
 }
